@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phase Portrait Viewer</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --mut:#8b949e; --acc:#f0b429; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:13px/1.4 system-ui, sans-serif; }
+  body { display:grid; grid-template-columns: 330px 1fr; height:100vh; }
+  aside { background:var(--panel); border-right:1px solid var(--line); overflow-y:auto; padding:10px 14px 24px; }
+  main { display:grid; grid-template-rows: auto 1fr auto auto; min-width:0; min-height:0; }
+  h1 { font-size:15px; margin:4px 0 10px; }
+  h2 { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--mut); margin:16px 0 6px; border-top:1px solid var(--line); padding-top:12px; }
+  label { display:block; color:var(--mut); margin:6px 0 2px; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .row > * { flex:1; min-width:0; }
+  input[type=number], input[type=text], select { width:100%; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:4px; padding:4px 6px; font:inherit; }
+  input[type=range] { width:100%; accent-color:var(--acc); }
+  button { background:#21262d; color:var(--fg); border:1px solid var(--line); border-radius:4px; padding:5px 10px; font:inherit; cursor:pointer; }
+  button:hover { border-color:var(--mut); }
+  button.primary { background:#3a2f0b; border-color:var(--acc); }
+  .val { color:var(--fg); font-variant-numeric: tabular-nums; }
+  .hint { color:var(--mut); font-size:11px; margin-top:3px; }
+  .info { color:var(--mut); font-size:12px; white-space:pre-line; margin-top:6px; }
+  #drop { border:1px dashed var(--line); border-radius:6px; padding:10px; text-align:center; color:var(--mut); cursor:pointer; }
+  #drop.over { border-color:var(--acc); color:var(--fg); }
+  .check { display:flex; align-items:center; gap:6px; color:var(--mut); margin:6px 0; }
+  canvas { display:block; width:100%; }
+  #overviewWrap { position:relative; border-bottom:1px solid var(--line); }
+  #overview { height:90px; cursor:crosshair; touch-action:none; }
+  #ovStatus { position:absolute; right:8px; top:4px; color:var(--mut); font-size:11px; pointer-events:none; }
+  #stage { display:flex; min-height:0; min-width:0; }
+  #viewer { height:100%; min-height:0; cursor:grab; flex:1; min-width:0; }
+  #side { flex:0 0 clamp(220px, 28vw, 380px); display:flex; flex-direction:column; border-left:1px solid var(--line); min-height:0; }
+  #side .ptitle { color:var(--mut); font-size:10px; text-transform:uppercase; letter-spacing:.08em; padding:5px 8px 0; display:flex; gap:6px; align-items:center; }
+  #side .ptitle select, #side .ptitle input { width:auto; padding:1px 3px; font-size:11px; }
+  #side .ptitle input { width:48px; }
+  #fullCanvas, #rpCanvas { flex:1; min-height:0; height:auto; }
+  #fullCanvas { border-bottom:1px solid var(--line); }
+  #rpCanvas { cursor:pointer; }
+  #rpInfo { color:var(--mut); font-size:10px; padding:2px 8px 5px; min-height:16px; font-variant-numeric: tabular-nums; }
+  #side.hidden { display:none; }
+  #strip { height:70px; cursor:pointer; border-top:1px solid var(--line); }
+  #transport { display:flex; gap:10px; align-items:center; padding:8px 12px; border-top:1px solid var(--line); background:var(--panel); }
+  #transport input[type=range] { flex:1; }
+  #transport #volRange { flex:0 0 80px; }
+  #transport .check { margin:0; white-space:nowrap; }
+  .sep { width:1px; align-self:stretch; background:var(--line); }
+  #posLabel { min-width:230px; text-align:right; color:var(--mut); font-variant-numeric: tabular-nums; }
+  #miCanvas { height:90px; background:var(--bg); border:1px solid var(--line); border-radius:4px; }
+  #fnnCanvas { height:60px; background:var(--bg); border:1px solid var(--line); border-radius:4px; margin-top:6px; }
+  .err { color:#ff7b72; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Phase Portrait Viewer</h1>
+
+  <h2>Sound file</h2>
+  <div id="drop">Drop WAV files here or <u>click to choose</u></div>
+  <input id="fileInput" type="file" accept=".wav,.wave,audio/wav,audio/x-wav" multiple hidden>
+  <div class="row" style="margin-top:6px">
+    <select id="fileSelect"><option value="">(no files loaded)</option></select>
+    <button id="demoBtn" title="Generate a synthetic Lorenz-system signal" style="flex:0 0 auto">Demo</button>
+  </div>
+  <div id="fileInfo" class="info"></div>
+  <label>Channel</label>
+  <select id="channel"><option value="-1">Mix to mono</option></select>
+
+  <h2>Window in file</h2>
+  <div class="row">
+    <div><label>Start</label><input id="winStart" type="text" value="0"></div>
+    <div><label>End</label><input id="winEnd" type="text" value="10"></div>
+    <div><label>Length</label><input id="winLen" type="text" value="10"></div>
+  </div>
+  <div class="row" style="margin-top:6px">
+    <button id="wholeBtn">Whole file</button>
+    <button id="halveBtn" title="Halve the length around the centre">½</button>
+    <button id="doubleBtn" title="Double the length around the centre">×2</button>
+  </div>
+  <div class="hint">Times as seconds, m:ss or h:mm:ss (Enter to apply). On the waveform strip above the plot,
+    drag outside the window to draw a new one, drag inside it to move it, and drag its edges to resize it.
+    Click outside to recentre it.</div>
+
+  <h2>Feature</h2>
+  <select id="feature">
+    <option value="raw">Raw audio</option>
+    <option value="rms">RMS</option>
+    <option value="rmsdb">RMS (dB)</option>
+    <option value="flux">Spectral flux</option>
+    <option value="centroid">Spectral centroid</option>
+    <option value="hnr">Harmonics-to-noise ratio (HNR)</option>
+    <option value="specstate">Spectral state (multivariate)</option>
+    <option value="aci">Acoustic complexity (ACI)</option>
+    <option value="aei">Acoustic evenness (AEI)</option>
+    <optgroup label="Complexity (libcccrt)">
+      <option value="rpc">Random projection complexity (RPC)</option>
+      <option value="lz">Lempel-Ziv complexity (normalised)</option>
+      <option value="etc">Effort to compress (ETC)</option>
+      <option value="sevcik">Sevcik fractal dimension</option>
+      <option value="entropy">Shannon entropy</option>
+    </optgroup>
+  </select>
+  <div id="rmsOpts" hidden>
+    <div class="row">
+      <div><label>Frame (ms)</label><input id="rmsFrame" type="number" min="0.1" step="1" value="20"></div>
+      <div><label>Hop (ms)</label><input id="rmsHop" type="number" min="0.1" step="1" value="5"></div>
+    </div>
+  </div>
+  <div id="specOpts" hidden>
+    <div class="row">
+      <div><label>Mel bands</label><input id="specMels" type="number" min="2" max="256" step="1" value="40"></div>
+      <div><label>f min (Hz)</label><input id="specFmin" type="number" min="0" step="50" value="0"></div>
+      <div><label>f max (Hz)</label><input id="specFmax" type="number" min="0" step="500" placeholder="Nyq."></div>
+    </div>
+    <div class="row">
+      <div style="flex:2"><label>Reduction to 3D</label>
+        <select id="specMethod">
+          <option value="pca">PCA (fitted to selection)</option>
+          <option value="mfcc">MFCC 1–3 (fixed basis)</option>
+          <option value="random">Random projection (seed 42)</option>
+        </select></div>
+    </div>
+    <label class="check"><input id="specShape" type="checkbox"> Shape only (remove each frame's loudness)</label>
+    <div class="hint">Each frame's log-mel spectrum (librosa defaults: Hann, Slaney mel, dB with 80 dB floor; Frame/Hop above) becomes a point; its trajectory is plotted directly (no delay embedding). PCA axes are data-dependent (compare across files with MFCC); axes share one scale.</div>
+  </div>
+  <div id="hnrOpts" hidden>
+    <div class="row">
+      <div><label>Min pitch (Hz)</label><input id="hnrMinPitch" type="number" min="1" step="5" value="75"></div>
+      <div><label>Periods/window</label><input id="hnrPpw" type="number" min="1" step="0.5" value="4.5"></div>
+      <div><label>Step (ms)</label><input id="hnrStep" type="number" min="0.1" step="1" value="10"></div>
+    </div>
+    <div class="row">
+      <div><label>Silence thresh.</label><input id="hnrSilence" type="number" min="0" max="1" step="0.05" value="0.1"></div>
+      <div><label>Unvoiced → (dB)</label><input id="hnrUnvoiced" type="number" step="5" value="-10"></div>
+    </div>
+    <div class="hint">Praat "To Harmonicity (ac)" (Boersma 1993), with Praat's defaults. Praat marks unvoiced frames −200 dB; here they get the value above so the series stays plottable. For soundscapes, raise the min pitch for birds/insects (shorter window), and lower the silence threshold so quiet calls aren't treated as silence.</div>
+  </div>
+  <div id="indexOpts" hidden>
+    <div class="row">
+      <div><label>Index window (s)</label><input id="idxWin" type="number" min="0.1" step="1" value="5"></div>
+      <div><label>Index hop (s)</label><input id="idxHop" type="number" min="0.05" step="0.5" value="1"></div>
+    </div>
+    <div id="aciOpts">
+      <div class="row">
+        <div><label>FFT size wl</label><input id="aciWl" type="number" min="16" step="2" value="512"></div>
+        <div><label>f min (kHz)</label><input id="aciFmin" type="number" min="0" step="0.5" placeholder="0"></div>
+        <div><label>f max (kHz)</label><input id="aciFmax" type="number" min="0" step="0.5" placeholder="Nyq."></div>
+      </div>
+      <div class="hint">seewave::ACI: Hamming window, no overlap. Each index window counts as one recording.</div>
+    </div>
+    <div id="aeiOpts">
+      <div class="row">
+        <div><label>Max f (kHz)</label><input id="aeiMax" type="number" min="0.1" step="1" value="10"></div>
+        <div><label>Step (kHz)</label><input id="aeiStep" type="number" min="0.01" step="0.5" value="1"></div>
+        <div><label>Thresh. (dB)</label><input id="aeiDb" type="number" max="0" step="5" value="-50"></div>
+      </div>
+      <div class="hint">soundecology::acoustic_evenness: 10 Hz bins, Hanning window, dB relative to the maximum of each index window, then the Gini coefficient across bands.</div>
+    </div>
+  </div>
+  <div id="cccOpts" hidden>
+    <div class="row">
+      <div><label>Window (ms)</label><input id="cccWin" type="number" min="0.5" step="5" value="25"></div>
+      <div><label>Hop (× window)</label><input id="cccHop" type="number" min="0.01" max="4" step="0.05" value="0.5"></div>
+    </div>
+    <div id="rpcOpts">
+      <div class="row">
+        <div><label>High dim</label><select id="rpcHigh"><option value="4">4</option><option value="6">6</option><option value="8">8</option><option value="10" selected>10</option><option value="12">12</option><option value="16">16</option><option value="20">20</option><option value="24">24</option><option value="32">32</option><option value="48">48</option><option value="64">64</option></select></div>
+        <div><label>Low dim</label><select id="rpcLow"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></div>
+        <div><label>RPC hop</label><input id="rpcHop" type="number" min="0.01" max="1" step="0.05" value="0.5"></div>
+        <div><label>Res.</label><input id="rpcRes" type="number" min="1" max="1000" step="1" value="5"></div>
+      </div>
+      <div class="hint">Defaults as in the CccRPC UGen. Projection matrices are exported from libcccrt, so values match it exactly.</div>
+    </div>
+    <div id="symOpts">
+      <div class="row">
+        <div><label>Levels</label><input id="symLevels" type="number" min="1" max="65536" step="1" value="16"></div>
+        <div style="flex:2"><label>Quantisation range</label>
+          <select id="symRange"><option value="window">Per window (min–max)</option><option value="selection">Whole selection</option></select></div>
+      </div>
+      <div class="hint">Symbols = floor((x − min)/(max − min) × levels), as in the libcccrt benchmark (which uses 256 levels).</div>
+    </div>
+    <div id="etcNote" class="hint">ETC is the slowest metric: roughly 0.1–0.2 s of computation per second of audio at 25 ms / 0.5 (more with more levels or longer windows).</div>
+  </div>
+  <div id="featInfo" class="info"></div>
+
+  <h2>Embedding analysis</h2>
+  <canvas id="miCanvas"></canvas>
+  <canvas id="fnnCanvas"></canvas>
+  <div id="anaInfo" class="info">—</div>
+
+  <h2>Delay d</h2>
+  <div class="row">
+    <input id="dRange" type="range" min="1" max="400" value="1" style="flex:3">
+    <input id="dNum" type="number" min="1" value="1">
+  </div>
+  <div class="row" style="margin-top:4px">
+    <span id="dInfo" class="hint" style="flex:3"></span>
+    <button id="useSuggested" style="flex:0 0 auto">Use suggested</button>
+  </div>
+
+  <h2>Window size t (trail length)</h2>
+  <div class="row">
+    <input id="tRange" type="range" min="0" max="1000" value="500" style="flex:3">
+    <input id="tNum" type="number" min="2" value="1000">
+  </div>
+  <div id="tInfo" class="hint"></div>
+
+  <h2>Speed (sample rate of playback)</h2>
+  <input id="speedRange" type="range" min="0" max="1000" value="600">
+  <div id="speedInfo" class="hint"></div>
+  <div class="row" style="margin-top:4px">
+    <button id="realtimeBtn">Real time</button>
+  </div>
+
+  <h2>Display</h2>
+  <div class="row">
+    <div><label>Dimensions</label>
+      <select id="dimSel"><option value="auto">Auto (from FNN)</option><option value="2">2D</option><option value="3">3D</option></select></div>
+    <div><label>Scaling</label>
+      <select id="scaleSel"><option value="adaptive">Auto (follow trail)</option><option value="global">Fixed (whole window)</option></select></div>
+  </div>
+  <div class="row">
+    <div><label>Style</label>
+      <select id="styleSel"><option value="lines">Lines</option><option value="points">Points</option></select></div>
+    <div><label>Line width</label><input id="lwNum" type="number" min="0.25" max="6" step="0.25" value="1.2"></div>
+  </div>
+  <label class="check"><input id="fadeChk" type="checkbox" checked> Fade older points</label>
+  <label class="check"><input id="rotChk" type="checkbox"> Auto-rotate (3D)</label>
+  <label class="check"><input id="loopChk" type="checkbox" checked> Loop playback</label>
+  <label class="check"><input id="sideChk" type="checkbox" checked> Show whole-selection &amp; recurrence panels</label>
+  <div class="hint">Keys: space = play/pause, ←/→ = step, Home = restart, L = listen/pause audio, Esc = stop audio.</div>
+</aside>
+
+<main>
+  <div id="overviewWrap"><canvas id="overview"></canvas><span id="ovStatus"></span></div>
+  <div id="stage">
+    <canvas id="viewer"></canvas>
+    <div id="side">
+      <div class="ptitle">Whole selection (2D)</div>
+      <canvas id="fullCanvas" title="The whole selection's trajectory as low-alpha lines, coloured early (blue) to late (yellow); white = current trail, red = current point"></canvas>
+      <div class="ptitle">Recurrence
+        <select id="rpMode" title="Points compared"><option value="whole">whole selection</option><option value="trail">current trail</option></select>
+        <select id="rpDisplay"><option value="binary">thresholded</option><option value="distance">distances</option></select>
+        RR <input id="rpRate" type="number" min="0.5" max="50" step="0.5" value="10" title="Recurrence rate (%) that sets ε">%
+      </div>
+      <canvas id="rpCanvas" title="Recurrence plot: point (i, j) lit when states i and j are within ε. Click to seek (whole-selection mode)."></canvas>
+      <div id="rpInfo"></div>
+    </div>
+  </div>
+  <canvas id="strip"></canvas>
+  <div id="transport">
+    <button id="playBtn" class="primary" style="width:70px">Play</button>
+    <button id="restartBtn">⏮</button>
+    <input id="posRange" type="range" min="0" max="0" value="0">
+    <span id="posLabel"></span>
+    <span class="sep"></span>
+    <button id="listenBtn" title="Play audio from the playhead; the portrait follows it (L)" style="width:96px">▶ Listen</button>
+    <button id="stopAudioBtn" title="Stop audio and return to where listening started (Esc)">⏹</button>
+    <canvas id="meter" title="Output level" style="width:46px;height:10px;flex:0 0 46px"></canvas>
+    <span title="Volume">🔈</span><input id="volRange" type="range" min="0" max="1" step="0.01" value="0.8">
+    <label class="check" title="Boost quiet windows so their peak plays at full scale"><input id="normChk" type="checkbox" checked> Normalise</label>
+    <label class="check" title="Play a short snippet when seeking while not listening"><input id="scrubChk" type="checkbox" checked> Scrub audio</label>
+    <span id="audioMsg" class="err" style="font-size:11px"></span>
+  </div>
+</main>
+
+<script src="js/wav.js"></script>
+<script src="js/analysis.js"></script>
+<script src="js/indices.js"></script>
+<script src="js/rpcMatrices.js"></script>
+<script src="js/ccc.js"></script>
+<script src="js/spectral.js"></script>
+<script src="js/specstate.js"></script>
+<script src="js/viewer.js"></script>
+<script src="js/panels.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
